@@ -121,10 +121,37 @@ class JetsonNano:
         self.GPIO.cleanup()
         
         
-if os.path.exists('/sys/bus/platform/drivers/gpiomem-bcm2835'):
+def _is_raspberry_pi():
+    """Deteção robusta do Raspberry Pi (Pi 4 e Pi 5, Raspberry Pi OS atual).
+    A verificação original da Waveshare (/sys/.../gpiomem-bcm2835) deixou de
+    existir no Bookworm/Pi 5, o que fazia o código escolher o Jetson por engano."""
+    try:
+        with open('/proc/device-tree/model') as f:
+            if 'raspberry pi' in f.read().lower():
+                return True
+    except Exception:
+        pass
+    for p in ('/sys/bus/platform/drivers/gpiomem-bcm2835',   # Pi antigo
+              '/sys/bus/platform/drivers/gpiomem-bcm2712',   # Pi 5
+              '/dev/gpiomem', '/dev/gpiomem0'):
+        if os.path.exists(p):
+            return True
+    return False
+
+
+# Permite forçar a placa com MININIR_BOARD=rpi (ou jetson), caso a deteção falhe.
+_board = os.environ.get('MININIR_BOARD', '').strip().lower()
+if _board == 'jetson':
+    implementation = JetsonNano()
+elif _board in ('rpi', 'pi', 'raspberrypi') or _is_raspberry_pi():
     implementation = RaspberryPi()
 else:
-    implementation = JetsonNano()
+    # último recurso: usar o que estiver disponível (RPi.GPIO -> Pi; senão Jetson)
+    try:
+        import RPi.GPIO  # noqa: F401
+        implementation = RaspberryPi()
+    except Exception:
+        implementation = JetsonNano()
 
 for func in [x for x in dir(implementation) if not x.startswith('_')]:
     setattr(sys.modules[__name__], func, getattr(implementation, func))
